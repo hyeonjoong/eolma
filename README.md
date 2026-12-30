@@ -35,7 +35,7 @@ pip install git+https://github.com/hyeonjoong/eolma
 eolma "Refactor the parser and add tests"
 ```
 
-The first run reads all your sessions in `~/.claude/projects`. Later runs read only what changed.
+The first run reads all your sessions in `~/.claude/projects`. Later runs read only what changed. You need 20 finished requests before eolma gives a number.
 
 | command | does |
 |---|---|
@@ -44,6 +44,7 @@ The first run reads all your sessions in `~/.claude/projects`. Later runs read o
 | `eolma log` | past requests with time, tokens, tool calls, subagents, and whether you stopped or corrected them |
 | `eolma index` | read the sessions again, change what is stored |
 | `eolma connect` | show an estimate with every prompt in this project |
+| `eolma disconnect` | stop showing it |
 
 The first three and `index` take `--json`.
 
@@ -55,7 +56,7 @@ eolma: about 33 s (80% range 19 s to 49 s), 33K tokens (33K to 34K)
 
 The line is for you. It is not put into the conversation, so it does not steer the model.
 
-To remove it, open `.claude/settings.local.json` and delete the entry under `UserPromptSubmit` whose command ends in `hook` and names eolma. Do this before you uninstall eolma. The copy next to it, `settings.local.json.before-eolma`, is the file as it was before `connect`: do not commit it if your settings hold keys, and delete it when you no longer need it.
+To remove it, run `eolma disconnect` in the same project folder. It takes out only the entry of eolma. Do this before you uninstall eolma. The copy next to it, `settings.local.json.before-eolma`, is the file as it was before `connect`: do not commit it if your settings hold keys, and delete it when you no longer need it.
 
 ## Does it work on your data?
 
@@ -104,7 +105,7 @@ Everything stays on your computer. The index in `~/.eolma` holds numbers, projec
 - A message typed while the agent is still working is counted as part of the running request.
 - "Corrected" is guessed from how your next message begins.
 - Claude Code deletes old sessions, and eolma forgets them at the next update. You need 20 finished requests for an estimate, about 45 for a first check, and about 90 before similar requests can replace the plain median.
-- Every update repeats the whole check, which compares each request with all earlier ones. With 200 requests this takes a moment, with 3,000 invented ones it took about a minute. The hook does this in the background.
+- Every update repeats the whole check, which compares each request with all earlier ones. With 200 requests this takes a moment, with 3,000 invented ones it took about 11 seconds of computing time, and more on a busy computer. The hook does this in the background.
 - The weights for wording, length, project, place and model were chosen by hand on one person's history. They may not suit yours.
 - Prompts sent by scripts with `claude -p` are left out unless you run `eolma index --headless`. Only Claude Code sessions are read.
 

@@ -399,3 +399,131 @@ def test_connect_changes_nothing_but_its_own_entry(tmp_path, monkeypatch, found)
 def test_unusable_path_gives_a_message(tmp_path, capsys):
     assert cli.main(["connect", "--settings", str(tmp_path)]) == 1
     assert capsys.readouterr().err.startswith("eolma: ")
+
+
+def test_new_project_gets_the_median_of_all_requests_under_its_own_name(tmp_path):
+    # Two projects with very different times and meaningless prompts: the median of the project is the best method.
+    dice = random.Random(3)
+    rows = [fake(i, (30 if i // 3 % 2 else 3000) * math.exp(dice.gauss(0, 0.3))) | {"project": "quick" if i // 3 % 2 else "slow"} for i in range(150)]
+    for r in rows:
+        r["end"] = r["at"] + 1
+    check = model.evaluate(model.prepare(rows))
+    index = {"records": rows, "check": check, "salt": "k"}
+    seconds = check["targets"]["seconds"]
+    assert seconds["use"] == "project"
+    known = cli.guess("anything", index, "quick")["estimate"]["seconds"]
+    assert known["method"] == "project" and 25 < known["median"] < 36 and known["high"] < 100
+    g = cli.guess("anything", index, "never seen")
+    new, every = g["estimate"]["seconds"], [math.log(r["seconds"]) for r in rows]
+    lo, mid, hi = model.spread(every)
+    assert new["method"] == "overall" and new["held"] == seconds["methods"]["overall"]["coverage"]
+    assert new["median"] == pytest.approx(math.exp(mid))
+    assert new["low"] == pytest.approx(math.exp(lo - seconds["shift"]["overall"][0]))
+    assert new["high"] == pytest.approx(math.exp(hi + seconds["shift"]["overall"][1]))
+    assert "this is the median of all requests, whatever" in cli.estimate_text(g)
+
+
+def test_slash_command_is_compared_as_typed(tmp_path):
+    stored = "<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the parser</command-args>"
+    (r,) = one(tmp_path, [typed(0, stored, "a"), said(5, "m1")], keep_text=True)
+    assert r["text"] == "/review the parser" and r["f"] == features("/review the parser", "k")
+    (r,) = one(tmp_path, [typed(0, "<command-name>/review</command-name>", "a"), said(5, "m1")], keep_text=True)
+    assert r["text"] == "/review"
+    (r,) = one(tmp_path, [typed(0, "what is <command-name>x</command-name>?", "a"), said(5, "m1")], keep_text=True)
+    assert r["text"] == "what is <command-name>x</command-name>?"
+
+
+@pytest.mark.parametrize("piece", ["a-", "a/", "a.", "-", "a", " ", "\n", "1:", "<command-name>"])
+def test_long_prompts_do_not_hang(piece):
+    begin = time.process_time()
+    features(piece * (200_000 // len(piece)), "k")
+    assert time.process_time() - begin < 2
+
+
+def test_replay_gives_the_same_as_the_plain_calculation():
+    # Requests of several sessions overlap here, and some end after many later ones have begun.
+    dice = random.Random(5)
+    words = ["fix the parser", "write tests", "explain it", "fix tests", "go"]
+    rows = []
+    for i in range(130):
+        length = 10 * math.exp(dice.gauss(3, 1.5))
+        rows.append(fake(i, length, dice.choice(words), start=i * 100) | {"project": dice.choice("abc"), "nth": dice.randrange(1, 9), "model": dice.choice("xy")})
+    model.prepare(rows)
+    steps = {s["at"]: s for s in model.replay(rows)}
+    done: list = []
+    for i, new in enumerate(rows):
+        past = [r for r in rows[:i] if r["end"] < new["at"]]
+        if len(past) < model.MIN_PAST:
+            assert new["at"] not in steps
+            continue
+        asked = new | {"model": model.last_model(past, new["project"])}
+        near = sorted(past, key=lambda r: -model.closeness(asked, r))[: model.SIMILAR]
+        mine = [r for r in past if r["project"] == new["project"]]
+        groups = {"similar": near, "project": mine if len(mine) >= model.MIN_PROJECT else past, "overall": past}
+        step, known = {}, [d for d in done if d[0] < new["at"]]
+        for m, group in groups.items():
+            weights = [model.closeness(asked, r) for r in group] if m == "similar" else [1.0] * len(group)
+            lo, mid, hi = model.spread([r["_y"]["seconds"] for r in group], weights)
+            step[m] = (lo - new["_y"]["seconds"], new["_y"]["seconds"] - hi)
+            assert steps[new["at"]]["miss"][m]["seconds"] == pytest.approx(step[m])
+            if len(known) >= model.MIN_MISSES:
+                a, b = (model.margin([d[1][m][end] for d in known]) for end in (0, 1))
+                assert steps[new["at"]]["range"][m]["seconds"] == pytest.approx((min(lo - a, mid), mid, max(hi + b, mid)))
+        done.append((new["end"], step))
+    assert len(done) == len(steps) > 80 and any(s["range"]["similar"] for s in steps.values())
+
+
+@pytest.mark.parametrize("found", ["/a b/bin/eolma", "C:\\x\\Scripts\\eolma.EXE", None])
+def test_disconnect_undoes_connect_and_nothing_else(tmp_path, monkeypatch, capsys, found):
+    monkeypatch.setattr(hook.shutil, "which", lambda name: found)
+    other = {"type": "command", "command": "/x/eolma-notes/run.sh"}
+    f = tmp_path / "settings.json"
+    for before in ({}, {"model": "x"}, {"env": {"KEY": "값"}, "hooks": {"Stop": [{"hooks": []}], "UserPromptSubmit": [{"hooks": []}, {"hooks": [other]}]}}):
+        f.write_text(json.dumps(before), encoding="utf-8")
+        assert cli.main(["connect", "--settings", str(f)]) == 0
+        assert json.loads(f.read_text(encoding="utf-8")) != before
+        assert cli.main(["disconnect", "--settings", str(f)]) == 0
+        assert "Removed from" in capsys.readouterr().out
+        assert json.loads(f.read_text(encoding="utf-8")) == before
+    text = f.read_text(encoding="utf-8")
+    assert cli.main(["disconnect", "--settings", str(f)]) == 0
+    assert "There is no eolma hook" in capsys.readouterr().out and f.read_text(encoding="utf-8") == text
+    mine = {"type": "command", "command": '"/x/eolma" hook'}
+    f.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [other, mine]}]}}), encoding="utf-8")
+    assert hook.disconnect(f) is True
+    assert json.loads(f.read_text(encoding="utf-8")) == {"hooks": {"UserPromptSubmit": [{"hooks": [other]}]}}
+    f.write_text("{broken", encoding="utf-8")
+    assert cli.main(["disconnect", "--settings", str(f)]) == 1 and f.read_text(encoding="utf-8") == "{broken"
+    assert hook.disconnect(tmp_path / "none.json") is False and not (tmp_path / "none.json").exists()
+
+
+def test_index_of_an_older_version_is_made_again_with_the_same_options(tmp_path):
+    put(tmp_path / "src" / "p" / "s.jsonl", [typed(0, "<command-name>/review</command-name>", "a"), said(5, "m1")])
+    salt = store.update(tmp_path / "src", keep_text=True)["salt"]
+    for name in ("index.json", "files.json"):
+        d = json.loads((store.home() / name).read_text(encoding="utf-8")) | {"version": "0.1.0"}
+        if name == "files.json":
+            del d["version"]  # 0.1.0 did not write one
+            d["files"]["p/s.jsonl"]["found"][0]["text"] = "old reading"
+        (store.home() / name).write_text(json.dumps(d), encoding="utf-8")
+    assert store.load() == {}
+    index = cli.fresh()
+    assert (index["records"][0]["text"], index["salt"], index["options"]["keep_text"]) == ("/review", salt, True)
+
+
+def test_update_stopped_between_its_two_files_is_repeated(tmp_path, monkeypatch):
+    f = put(tmp_path / "src" / "p" / "s.jsonl", [typed(0, "go", "a"), said(5, "m1")])
+    store.update(tmp_path / "src")
+    put(f, [typed(0, "go", "a"), said(5, "m1"), typed(20, "more", "c"), said(27, "m3")])
+    save, calls = store._save, []
+
+    def stop_after_one(name, data):
+        if calls:
+            raise KeyboardInterrupt
+        calls.append(name)
+        save(name, data)
+
+    with monkeypatch.context() as m, pytest.raises(KeyboardInterrupt):
+        m.setattr(store, "_save", stop_after_one)
+        store.update()
+    assert len(store.update()["records"]) == 2

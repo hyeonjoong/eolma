@@ -14,7 +14,7 @@ from .features import features
 from .model import MIN_PAST, MIN_SCORED, SIMILAR, estimate, last_model, nearest, prepare, usable
 from .store import EolmaError, load, update
 
-COMMANDS = {"check", "log", "index", "connect", "hook"}
+COMMANDS = {"check", "log", "index", "connect", "disconnect", "hook"}
 STALE = 3600
 NAMES = {"seconds": "Time", "output": "Tokens written", "tokens": "Tokens in all"}
 METHOD = {"similar": "similar requests", "project": "median of the project", "overall": "median of all requests"}
@@ -167,7 +167,8 @@ def parser(command: str | None) -> argparse.ArgumentParser:
         p = argparse.ArgumentParser(
             prog="eolma",
             description="How long a request will probably take and how many tokens it will use, from your own past Claude Code sessions.",
-            epilog="Commands: eolma check (how good the estimates are on your data), eolma log (past requests), eolma index (read sessions again), eolma connect (show an estimate with every prompt).",
+            epilog="Commands: eolma check (how good the estimates are on your data), eolma log (past requests), eolma index (read sessions again), "
+            "eolma connect (show an estimate with every prompt), eolma disconnect (stop that).",
         )
         p.add_argument("prompt", nargs="+", help="the request you are about to make, or - to read it from standard input")
         p.add_argument("--project", help="project folder name (default: this folder)")
@@ -178,12 +179,12 @@ def parser(command: str | None) -> argparse.ArgumentParser:
     if command == "log":
         p.add_argument("-n", type=int, default=20, help="how many requests (default 20)")
     if command == "index":
-        p.add_argument("--from", dest="source", type=Path, metavar="FOLDER", help="folder with session files (default: ~/.claude/projects)")
+        p.add_argument("--from", dest="source", type=Path, metavar="FOLDER", help="folder with session files, also for later runs (at first: ~/.claude/projects)")
         p.add_argument("--keep-text", action=argparse.BooleanOptionalAction, help="also keep the first 100 characters of each prompt, to show them in lists")
         p.add_argument("--headless", action=argparse.BooleanOptionalAction, help="also count prompts sent by scripts with claude -p")
-    if command == "connect":
+    if command in ("connect", "disconnect"):
         p.add_argument("--settings", type=Path, default=Path(".claude/settings.local.json"), help="settings file (default: this project's .claude/settings.local.json)")
-    if command not in ("connect", "hook"):
+    if command not in ("connect", "disconnect", "hook"):
         p.add_argument("--json", action="store_true", help="print JSON")
     return p
 
@@ -194,6 +195,9 @@ def run(argv: list[str]) -> str:
     if command == "connect":
         added = hook.connect(a.settings)
         return f"Added to {a.settings}. New sessions show an estimate with every prompt." if added else f"{a.settings} already has it."
+    if command == "disconnect":
+        gone = hook.disconnect(a.settings)
+        return f"Removed from {a.settings}. Sessions that are already open may show estimates until they end." if gone else f"There is no eolma hook in {a.settings}."
     if command == "index":
         index = update(a.source, a.keep_text, a.headless)
         done = len(usable(index["records"]))

@@ -54,7 +54,8 @@ def update(source: Path | None = None, keep_text: bool | None = None, headless: 
     opts = old.get("options", {})
     want = {"keep_text": opts.get("keep_text", False) if keep_text is None else keep_text, "headless": opts.get("headless", False) if headless is None else headless}
     salt = old.get("salt") or secrets.token_hex(16)
-    known = old.get("files", {}) if opts == want and old.get("source") == str(source) else {}
+    same = opts == want and old.get("source") == str(source) and old.get("version") == __version__
+    known = old.get("files", {}) if same else {}
     files, unread = {}, 0
     for f in sorted(source.glob("*/**/*.jsonl")):
         session = f.parent.parent == source
@@ -74,15 +75,16 @@ def update(source: Path | None = None, keep_text: bool | None = None, headless: 
         files[key] = {"mark": mark, "session": session, "found": found}
     records = combine([r for v in files.values() if v["session"] for r in v["found"]], [v["found"] for v in files.values() if not v["session"] and v["found"]])
     before = load()
-    if all(v is known.get(k) for k, v in files.items()) and len(files) == len(known) and before.get("version") == __version__:
+    if all(v is known.get(k) for k, v in files.items()) and len(files) == len(known) and before:
         return before | {"made": _touch(before)}
     checked = evaluate(prepare(usable(records)))
     for r in records:
         r.pop("_y", None)
         r["f"].pop("_set", None)
-    _save("files.json", {"format": FORMAT, "salt": salt, "source": str(source), "options": want, "files": files})
+    files_now = {"format": FORMAT, "version": __version__, "salt": salt, "source": str(source), "options": want, "files": files}
     index = {"format": FORMAT, "version": __version__, "made": time.time(), "salt": salt, "options": want, "files": len(files), "unread": unread, "records": records, "check": checked}
     _save("index.json", index)
+    _save("files.json", files_now)  # last: if we are stopped before this, the next update does the work again
     return index
 
 
@@ -94,4 +96,6 @@ def _touch(index: dict) -> float:
 
 
 def load() -> dict:
-    return _load("index.json")
+    """The finished index, or nothing if another version of eolma made it."""
+    index = _load("index.json")
+    return index if index.get("version") == __version__ else {}

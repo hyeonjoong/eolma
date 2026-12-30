@@ -19,6 +19,7 @@ from .store import EolmaError, home, load
 from .transcripts import NOT_TYPED
 
 REFRESH = 600  # seconds between background updates
+MINE = re.compile(r'\beolma(\.exe)?"? hook$', re.I)
 
 
 def refresh() -> None:
@@ -74,10 +75,17 @@ def main() -> int:
     return 0
 
 
-def connect(file: Path) -> bool:
-    """Add the hook to a settings file. Returns False when it was already there. Keeps a copy of the old file."""
-    found = shutil.which("eolma")
-    command = f'"{found}" hook' if found else f'"{sys.executable}" -P -m eolma hook'
+def hooks_of(group: object) -> list:
+    inner = group.get("hooks") if isinstance(group, dict) else None
+    return inner if isinstance(inner, list) else []
+
+
+def is_mine(entry: object) -> bool:
+    return isinstance(entry, dict) and bool(MINE.search(str(entry.get("command") or "")))
+
+
+def read_settings(file: Path) -> tuple[str, dict, list]:
+    """The text of a settings file, its content, and the list of UserPromptSubmit hooks in it."""
     try:
         old = file.read_text(encoding="utf-8") if file.exists() else ""
         data = json.loads(old) if old.strip() else {}
@@ -86,11 +94,44 @@ def connect(file: Path) -> bool:
             raise ValueError("hooks.UserPromptSubmit is not a list")
     except (ValueError, AttributeError, TypeError) as e:
         raise EolmaError(f"{file} was not changed because it cannot be read: {e}") from e
-    if re.search(r'\beolma(\.exe)?(\\")? hook"', json.dumps(have), re.I):
+    return old, data, have
+
+
+def save_settings(file: Path, data: dict) -> None:
+    file.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def connect(file: Path) -> bool:
+    """Add the hook to a settings file. Returns False when it was already there. Keeps a copy of the old file."""
+    found = shutil.which("eolma")
+    command = f'"{found}" hook' if found else f'"{sys.executable}" -P -m eolma hook'
+    old, data, have = read_settings(file)
+    if any(is_mine(h) for g in have for h in hooks_of(g)):
         return False
     have.append({"hooks": [{"type": "command", "command": command, "timeout": 5}]})
     file.parent.mkdir(parents=True, exist_ok=True)
     if old:
         shutil.copy2(file, file.with_name(file.name + ".before-eolma"))  # with its permissions, as settings can hold keys
-    file.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    save_settings(file, data)
+    return True
+
+
+def disconnect(file: Path) -> bool:
+    """Take the hook out of a settings file and leave everything else. Returns False when it was not there."""
+    _, data, have = read_settings(file)
+    if not any(is_mine(h) for g in have for h in hooks_of(g)):
+        return False
+    kept = []
+    for g in have:
+        rest = [h for h in hooks_of(g) if not is_mine(h)]
+        if len(rest) == len(hooks_of(g)):
+            kept.append(g)
+        elif rest:
+            kept.append(g | {"hooks": rest})
+    data["hooks"]["UserPromptSubmit"] = kept
+    if not kept:
+        del data["hooks"]["UserPromptSubmit"]
+    if not data["hooks"]:
+        del data["hooks"]
+    save_settings(file, data)
     return True

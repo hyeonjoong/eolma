@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "eolma"
-version = "0.1.0"
+version = "0.1.1"
 description = "How long a Claude Code request will take and how many tokens it will use, from your own past sessions."
 readme = "README.md"
 license = "MIT"

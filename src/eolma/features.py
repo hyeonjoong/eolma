@@ -31,7 +31,7 @@ def features(text: str, salt: str) -> dict:
         "chars": len(text),
         "lines": text.count("\n") + 1,
         "links": len(re.findall(r"https?://", text)),
-        "paths": len(re.findall(r"(?:^|[\s\"'`(])(?:~|\.{1,2})?/?[\w.-]+/[\w./-]+|\b[\w-]+\.(?:py|js|ts|tsx|md|json|html|css|csv|docx|pdf|xlsx|toml|rs|go|java)\b", text)),
+        "paths": len(re.findall(r"(?:^|[\s\"'`(])(?:~|\.{1,2})?/?[\w.-]+/[\w./-]+|(?<![\w-])[\w-]+\.(?:py|js|ts|tsx|md|json|html|css|csv|docx|pdf|xlsx|toml|rs|go|java)\b", text)),
         "question": text.rstrip().endswith("?"),
         "korean": hangul > latin / 3,
         "words": sorted(hashed(w, salt) for w in words(text)),
@@ -42,5 +42,5 @@ def likeness(a: dict, b: dict) -> float:
     """0 to 1: how alike two prompts are in wording and in length."""
     x, y = a["_set"], b["_set"]
     same = len(x & y) / math.sqrt(len(x) * len(y)) if x and y else 0.0
-    size = math.exp(-abs(math.log((a["chars"] + 20) / (b["chars"] + 20))))
+    size = (min(a["chars"], b["chars"]) + 20) / (max(a["chars"], b["chars"]) + 20)
     return 0.7 * same + 0.3 * size

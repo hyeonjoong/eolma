@@ -124,6 +124,14 @@ def merge(spans: list[list[float]]) -> list[list[float]]:
     return out
 
 
+def as_typed(text: str) -> str:
+    """A slash command is stored in tags. Give it back as the person typed it, which is also how a new prompt arrives."""
+    if not text.lstrip().startswith(("<command-name>", "<command-message>")):
+        return text
+    name, args = (text.partition(f"<command-{tag}>")[2].partition(f"</command-{tag}>")[0].strip() for tag in ("name", "args"))
+    return f"{name} {args}".strip() or text
+
+
 def is_result(d: dict) -> bool:
     return any(b.get("type") == "tool_result" for b in blocks(d))
 
@@ -145,7 +153,7 @@ def read_session(file: Path, salt: str, keep_text: bool = False, headless: bool 
                 work.result(d, t)
                 out[-1]["prompt_ids"].add(d.get("promptId"))
         elif not d.get("isMeta") and not d.get("isCompactSummary") and t is not None:
-            text = "\n".join(b.get("text") or "" for b in blocks(d) if b.get("type") == "text")
+            text = as_typed("\n".join(b.get("text") or "" for b in blocks(d) if b.get("type") == "text"))
             origin = d.get("origin")
             kind = origin.get("kind") if isinstance(origin, dict) else None
             if text.startswith("[Request interrupted"):
